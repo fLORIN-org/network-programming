@@ -1,85 +1,173 @@
-// ДЗ №2: сервер игры "Камень-ножницы-бумага" на двух игроков.
-// Жесты: R - камень, S - ножницы, P - бумага (первая буква).
-#include <cctype>
+
 #include <iostream>
 #include <string>
+#include <exception>
+#include <cctype>
+
 #include "net/TcpServer.hpp"
 #include "net/Console.hpp"
+#include "net/Protocol.hpp"
 
 namespace
 {
-    bool isGesture(char c) { return c == 'R' || c == 'S' || c == 'P'; }
-
-    // true, если жест a побеждает жест b
-    bool beats(char a, char b)
+    bool isGesture(char gesture)
     {
-        return (a == 'R' && b == 'S') || (a == 'S' && b == 'P') || (a == 'P' && b == 'R');
+        return gesture == 'R' ||
+               gesture == 'S' ||
+               gesture == 'P';
     }
 
-    std::string gestureName(char c)
+    bool beats(char first, char second)
     {
-        switch (c)
+        return (first == 'R' && second == 'S') ||
+               (first == 'S' && second == 'P') ||
+               (first == 'P' && second == 'R');
+    }
+
+    std::string gestureName(char gesture)
+    {
+        switch (gesture)
         {
             case 'R': return "Rock";
             case 'S': return "Scissors";
-            default:  return "Paper";
+            case 'P': return "Paper";
+            default: return "Unknown";
         }
     }
 
-    // Читает жест игрока (первая буква ответа, в верхнем регистре); '?' если некорректно
     char readGesture(net::TcpSocket& player)
     {
-        std::string data = player.receive();
-        if (data.empty())
+        std::string message;
+
+        if (!net::receiveLine(player, message))
             return '?';
-        return static_cast<char>(std::toupper(static_cast<unsigned char>(data[0])));
+
+        if (message.size() != 1)
+            return '?';
+
+        char gesture = static_cast<char>(
+            std::toupper(
+                static_cast<unsigned char>(message[0])));
+
+        return isGesture(gesture) ? gesture : '?';
+    }
+
+    void sendResult(net::TcpSocket& player,
+                    const std::string& result)
+    {
+        try
+        {
+            net::sendLine(player, result);
+        }
+        catch (const std::exception& e)
+        {
+            std::cerr << "Send error: "
+                      << e.what() << '\n';
+        }
     }
 }
 
 int main()
 {
     net::setupConsole();
+
     try
     {
         net::TcpServer server;
-        server.start("127.0.0.1", 12345);
-        std::cout << "Rock-Paper-Scissors server started on 127.0.0.1:12345" << std::endl;
+        server.start("127.0.0.1", 12346);
 
-        while (true)   // одна итерация = одна игра
+        std::cout << "Rock-Paper-Scissors server\n";
+        std::cout << "Address: 127.0.0.1:12346\n";
+
+        int gameNumber = 0;
+
+        while (true)
         {
-            std::cout << "Waiting for player 1..." << std::endl;
+            std::cout << "\nWaiting for player 1...\n";
+
             net::TcpSocket player1 = server.accept();
-            std::cout << "Player 1 connected. Waiting for player 2..." << std::endl;
+
+            std::cout << "Player 1 connected\n";
+            std::cout << "Waiting for player 2...\n";
+
             net::TcpSocket player2 = server.accept();
-            std::cout << "Player 2 connected. Waiting for gestures..." << std::endl;
 
-            char g1 = readGesture(player1);
-            char g2 = readGesture(player2);
+            std::cout << "Player 2 connected\n";
 
-            if (!isGesture(g1) || !isGesture(g2))
+            try
             {
-                std::cout << "Invalid gesture received, game cancelled." << std::endl;
-                player1.send("ERROR: game cancelled (invalid gesture)");
-                player2.send("ERROR: game cancelled (invalid gesture)");
-                continue;
+                ++gameNumber;
+
+                std::cout << "Game #" << gameNumber
+                          << " started\n";
+
+                char first = readGesture(player1);
+                char second = readGesture(player2);
+
+                if (!isGesture(first) ||
+                    !isGesture(second))
+                {
+                    sendResult(player1, "ERROR: Invalid gesture");
+                    sendResult(player2, "ERROR: Invalid gesture");
+
+                    std::cout << "Game cancelled\n";
+                    continue;
+                }
+
+                std::string result1;
+                std::string result2;
+
+                if (first == second)
+                {
+                    result1 = "DRAW";
+                    result2 = "DRAW";
+                }
+                else if (beats(first, second))
+                {
+                    result1 = "WIN";
+                    result2 = "LOSE";
+                }
+                else
+                {
+                    result1 = "LOSE";
+                    result2 = "WIN";
+                }
+
+                sendResult(
+                    player1,
+                    result1 + " | Opponent: " +
+                    gestureName(second));
+
+                sendResult(
+                    player2,
+                    result2 + " | Opponent: " +
+                    gestureName(first));
+
+                std::cout << "Player 1: "
+                          << gestureName(first)
+                          << " - " << result1 << '\n';
+
+                std::cout << "Player 2: "
+                          << gestureName(second)
+                          << " - " << result2 << '\n';
+
+                std::cout << "Game finished\n";
             }
+            catch (const std::exception& e)
+            {
+                std::cerr << "Game error: "
+                          << e.what() << '\n';
 
-            std::cout << "Player 1: " << gestureName(g1) << ", Player 2: " << gestureName(g2) << std::endl;
-
-            std::string r1, r2;
-            if (g1 == g2)         { r1 = "DRAW"; r2 = "DRAW"; }
-            else if (beats(g1, g2)) { r1 = "WIN";  r2 = "LOSE"; }
-            else                  { r1 = "LOSE"; r2 = "WIN"; }
-
-            player1.send(r1 + " (opponent chose " + gestureName(g2) + ")");
-            player2.send(r2 + " (opponent chose " + gestureName(g1) + ")");
-            std::cout << "Result: player 1 - " << r1 << ", player 2 - " << r2 << std::endl;
-        }   // сокеты игроков закрываются автоматически (RAII)
+                sendResult(player1, "ERROR: Game cancelled");
+                sendResult(player2, "ERROR: Game cancelled");
+            }
+        }
     }
     catch (const std::exception& e)
     {
-        std::cerr << "Error: " << e.what() << std::endl;
+        std::cerr << "Server error: "
+                  << e.what() << '\n';
+
         return 1;
     }
-    return 0;
 }
