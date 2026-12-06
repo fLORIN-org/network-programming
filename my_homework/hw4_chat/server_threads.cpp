@@ -1,128 +1,250 @@
-// ДЗ №4, части 1-2: чат-сервер, на каждого клиента свой поток.
-// Протокол: клиент сначала шлет имя, затем сообщения; каждое заканчивается '\n'.
+
 #include <algorithm>
 #include <iostream>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
+#include <exception>
 
 #include "platform.hpp"
 
-std::vector<socket_t> clients;   // дескрипторы ВСЕХ клиентов, известны каждому потоку
-std::mutex clientsMutex;         // синхронизация доступа к списку
+std::vector<socket_t> clients;
 
-// Отправить сообщение всем, кроме отправителя
-void broadcast(socket_t sender, const std::string& msg)
+std::mutex clientsMutex;
+std::mutex consoleMutex;
+
+void print(const std::string& message)
 {
-    std::string out = msg + "\n";
+    std::lock_guard<std::mutex> lock(consoleMutex);
+    std::cout << message << std::endl;
+}
+
+void broadcast(socket_t sender,
+               const std::string& message)
+{
     std::lock_guard<std::mutex> lock(clientsMutex);
-    for (socket_t c : clients)
+
+    for (socket_t client : clients)
     {
-        if (c != sender)
-            sendAll(c, out);
+        if (client == sender)
+            continue;
+
+        if (!sendAll(client, message + "\n"))
+        {
+            shutdownSocket(client);
+        }
     }
 }
 
 void handleClient(socket_t client)
 {
-    std::string name;      // имя пользователя (первая строка)
-    std::string pending;   // накопленные данные до символа '\n'
+    std::string name;
+    std::string pending;
+
     char buffer[1024];
 
-    while (true)
+    bool running = true;
+
+    try
     {
-        long long bytes = recvSome(client, buffer, sizeof(buffer));
-        if (bytes <= 0)
-            break;
-        pending.append(buffer, static_cast<std::size_t>(bytes));
-
-        std::size_t pos;
-        while ((pos = pending.find('\n')) != std::string::npos)
+        while (running)
         {
-            std::string line = pending.substr(0, pos);
-            if (!line.empty() && line.back() == '\r')
-                line.pop_back();
-            pending.erase(0, pos + 1);
+            auto bytes = recvSome(
+                client, buffer, sizeof(buffer));
 
-            if (name.empty())
+            if (bytes < 0 && wasInterrupted())
+                continue;
+
+            if (bytes <= 0)
+                break;
+
+            pending.append(
+                buffer,
+                static_cast<std::size_t>(bytes));
+
+            std::size_t position;
+
+            while ((position = pending.find('\n'))
+                   != std::string::npos)
             {
-                name = line.empty() ? "Anonymous" : line;
-                std::cout << "[" << name << " joined]" << std::endl;
-                broadcast(client, "[" + name + " joined]");
+                std::string line =
+                    pending.substr(0, position);
+
+                pending.erase(0, position + 1);
+
+                if (!line.empty() && line.back() == '\r')
+                    line.pop_back();
+
+                if (line == ".exit")
+                {
+                    running = false;
+                    break;
+                }
+
+                if (name.empty())
+                {
+                    if (line.size() > MAX_NAME_SIZE)
+                    {
+                        running = false;
+                        break;
+                    }
+
+                    name = line.empty()
+                        ? "Anonymous" : line;
+
+                    {
+                        std::lock_guard<std::mutex>
+                            lock(clientsMutex);
+
+                        clients.push_back(client);
+                    }
+
+                    print("[" + name + " joined]");
+
+                    broadcast(
+                        client,
+                        "[" + name + " joined]");
+                }
+                else
+                {
+                    if (line.size() > MAX_MESSAGE_SIZE)
+                    {
+                        running = false;
+                        break;
+                    }
+
+                    if (line.empty())
+                        continue;
+
+                    std::string message =
+                        name + ": " + line;
+
+                    print(message);
+                    broadcast(client, message);
+                }
             }
-            else
-            {
-                std::cout << name << ": " << line << std::endl;
-                broadcast(client, name + ": " + line);
-            }
+
+            std::size_t limit = name.empty()
+                ? MAX_NAME_SIZE : MAX_MESSAGE_SIZE;
+
+            if (pending.size() > limit + 1)
+                break;
         }
+    }
+    catch (const std::exception& e)
+    {
+        print("Client error: " +
+              std::string(e.what()));
     }
 
     {
         std::lock_guard<std::mutex> lock(clientsMutex);
-        clients.erase(std::remove(clients.begin(), clients.end(), client), clients.end());
+
+        clients.erase(
+            std::remove(
+                clients.begin(),
+                clients.end(),
+                client),
+            clients.end());
     }
+
+    shutdownSocket(client);
+    closeSocket(client);
+
     if (!name.empty())
     {
-        std::cout << "[" << name << " left]" << std::endl;
-        broadcast(client, "[" + name + " left]");
+        print("[" + name + " left]");
+
+        broadcast(
+            INVALID_SOCKET,
+            "[" + name + " left]");
     }
-    closeSocket(client);
 }
 
 int main()
 {
-    NetInit netInit;
-
-    socket_t sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (sock == INVALID_SOCKET)
+    try
     {
-        std::cerr << "Could not create socket: " << lastError() << std::endl;
-        return 1;
-    }
-    setReuseAddr(sock);
+        NetInit network;
 
-    uint16_t port = 12345;
-    const char* ip = "127.0.0.1"; // для других компьютеров: "0.0.0.0"
+        socket_t server =
+            socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(port);
-    inet_pton(AF_INET, ip, &address.sin_addr);
-
-    if (bind(sock, reinterpret_cast<sockaddr*>(&address), sizeof(sockaddr_in)) != 0)
-    {
-        std::cerr << "Could not bind socket to address: " << lastError() << std::endl;
-        closeSocket(sock);
-        return 1;
-    }
-
-    if (listen(sock, 10) != 0)
-    {
-        std::cerr << "Could not listen socket: " << lastError() << std::endl;
-        closeSocket(sock);
-        return 1;
-    }
-
-    std::cout << "Started server (threads) on " << ip << ":" << port << "!" << std::endl;
-
-    while (true)
-    {
-        socket_t client = accept(sock, nullptr, nullptr);
-        if (client == INVALID_SOCKET)
+        if (server == INVALID_SOCKET)
         {
-            std::cerr << "Could not accept client: " << lastError() << std::endl;
-            continue;
+            print("Socket error: " + lastError());
+            return 1;
         }
 
-        {
-            std::lock_guard<std::mutex> lock(clientsMutex);
-            clients.push_back(client);
-        }
-        std::thread(handleClient, client).detach();
-    }
+        setReuseAddr(server);
 
-    closeSocket(sock);
-    return 0;
+        sockaddr_in address{};
+
+        address.sin_family = AF_INET;
+        address.sin_port = htons(THREADS_PORT);
+
+        inet_pton(
+            AF_INET,
+            "127.0.0.1",
+            &address.sin_addr);
+
+        if (bind(
+                server,
+                reinterpret_cast<sockaddr*>(&address),
+                sizeof(address)) != 0)
+        {
+            print("Bind error: " + lastError());
+
+            closeSocket(server);
+            return 1;
+        }
+
+        if (listen(server, 16) != 0)
+        {
+            print("Listen error: " + lastError());
+
+            closeSocket(server);
+            return 1;
+        }
+
+        print("Multithreaded chat server");
+        print("Address: 127.0.0.1:12348");
+        print("Waiting for clients...");
+
+        while (true)
+        {
+            socket_t client =
+                accept(server, nullptr, nullptr);
+
+            if (client == INVALID_SOCKET)
+            {
+                if (wasInterrupted())
+                    continue;
+
+                print("Accept error: " + lastError());
+                continue;
+            }
+
+            try
+            {
+                std::thread(
+                    handleClient, client).detach();
+            }
+            catch (const std::exception& e)
+            {
+                closeSocket(client);
+
+                print("Thread error: " +
+                      std::string(e.what()));
+            }
+        }
+    }
+    catch (const std::exception& e)
+    {
+        std::cerr << "Server error: "
+                  << e.what() << '\n';
+
+        return 1;
+    }
 }
