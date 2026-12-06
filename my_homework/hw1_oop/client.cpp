@@ -1,47 +1,89 @@
-// ДЗ №1: клиент на классе TcpClient
+
 #include <iostream>
 #include <string>
+#include <exception>
+#include <stdexcept>
+
 #include "net/TcpClient.hpp"
 #include "net/Console.hpp"
+#include "net/Protocol.hpp"
 
 int main()
 {
     net::setupConsole();
+
     try
     {
-        std::cout << "Enter server address [xxx.xxx.xxx.xxx:ppppp]:" << std::endl;
-        std::string full;
-        std::getline(std::cin, full);
-        const std::size_t colon = full.find(':');
+        std::string address;
+
+        std::cout << "Enter server address [127.0.0.1:12345]: ";
+        std::getline(std::cin, address);
+
+        if (address.empty())
+            address = "127.0.0.1:12345";
+
+        auto colon = address.find(':');
+
         if (colon == std::string::npos)
+            throw std::runtime_error("Invalid address format");
+
+        std::string ip = address.substr(0, colon);
+        std::string portText = address.substr(colon + 1);
+
+        std::size_t parsed = 0;
+        int port = std::stoi(portText, &parsed);
+
+        if (parsed != portText.size() ||
+            port < 1 || port > 65535)
         {
-            std::cerr << "Wrong address format!" << std::endl;
-            return 1;
+            throw std::runtime_error("Invalid port");
         }
 
         net::TcpClient client;
-        client.connect(full.substr(0, colon), static_cast<std::uint16_t>(std::stoi(full.substr(colon + 1))));
 
-        std::cout << "Connected! Type messages (Ctrl+D / Ctrl+Z to exit):" << std::endl;
-        std::string line;
-        while (std::getline(std::cin, line))
+        client.connect(
+            ip, static_cast<std::uint16_t>(port));
+
+        std::cout << "Connected!\n";
+        std::cout << "Type .exit to disconnect\n";
+
+        std::string message;
+        std::string answer;
+
+        while (true)
         {
-            if (line.empty())
-                continue;
-            client.send(line);
-            std::string answer = client.receive();
-            if (answer.empty())
+            std::cout << "You: ";
+
+            if (!std::getline(std::cin, message))
+                message = ".exit";
+
+            if (message.size() > 65530)
             {
-                std::cout << "Server closed connection." << std::endl;
+                std::cout << "Message too long\n";
+                continue;
+            }
+
+            net::sendLine(client, message);
+
+            if (message == ".exit")
+                break;
+
+            if (!net::receiveLine(client, answer))
+            {
+                std::cout << "Server disconnected\n";
                 break;
             }
-            std::cout << answer << std::endl;
+
+            std::cout << answer << '\n';
         }
+
+        std::cout << "Connection closed\n";
     }
     catch (const std::exception& e)
     {
-        std::cerr << "Error: " << e.what() << std::endl;
+        std::cerr << "Error: " << e.what() << '\n';
         return 1;
     }
+
     return 0;
 }

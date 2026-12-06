@@ -1,34 +1,45 @@
-// ДЗ №1: эхо-сервер на классах TcpServer / TcpSocket
+
 #include <iostream>
+#include <exception>
 #include "net/TcpServer.hpp"
 #include "net/Console.hpp"
+#include "net/Protocol.hpp"
 
 int main()
 {
     net::setupConsole();
+
     try
     {
         net::TcpServer server;
         server.start("127.0.0.1", 12345);
-        std::cout << "Started server on 127.0.0.1:12345!" << std::endl;
 
-        net::TcpSocket client = server.accept();   // сокет клиента живет, пока жив объект
-        std::cout << "Accepted connection!" << std::endl;
+        std::cout << "Server started on 127.0.0.1:12345\n";
+        std::cout << "Waiting for client...\n";
 
-        while (true)
+        net::TcpSocket client = server.accept();
+
+        std::cout << "Client connected\n";
+
+        std::string message;
+
+        while (net::receiveLine(client, message))
         {
-            std::string data = client.receive();
-            if (data.empty())
-                break;                              // клиент отключился
-            std::cout << "Received: " << data << std::endl;
-            client.send("Echo: " + data);
+            if (message == ".exit")
+                break;
+
+            std::cout << "Received: " << message << '\n';
+
+            net::sendLine(client, "Echo: " + message);
         }
-        std::cout << "Client disconnected." << std::endl;
+
+        std::cout << "Client disconnected\n";
     }
     catch (const std::exception& e)
     {
-        std::cerr << "Error: " << e.what() << std::endl;
+        std::cerr << "Error: " << e.what() << '\n';
         return 1;
     }
+
     return 0;
 }
