@@ -46,3 +46,12 @@ foreach(target hw4_server_threads hw4_server_poll hw4_client)
     endif()
 endforeach()
 
+
+# HW0: synchronous TCP chat
+add_executable(hw0_server hw0_sync_chat/server.cpp)
+add_executable(hw0_client hw0_sync_chat/client.cpp)
+
+if(WIN32)
+    target_link_libraries(hw0_server PRIVATE ws2_32)
+    target_link_libraries(hw0_client PRIVATE ws2_32)
+endif()
