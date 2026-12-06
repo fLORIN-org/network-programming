@@ -22,3 +22,5 @@ out/
 .idea
 
 /build-homework/
+
+/tickets.txt

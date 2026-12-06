@@ -1,56 +1,95 @@
-// ДЗ №3: сервер приема заявок. Выводит заявку в консоль и дописывает ее в файл tickets.txt
+
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <exception>
+
 #include "Ticket.hpp"
 #include "net/TcpServer.hpp"
 #include "net/Console.hpp"
+#include "net/Protocol.hpp"
 
 int main()
 {
     net::setupConsole();
+
     try
     {
         net::TcpServer server;
-        server.start("127.0.0.1", 12345);
-        std::cout << "Ticket server started on 127.0.0.1:12345" << std::endl;
+        server.start("127.0.0.1", 12347);
+
+        std::cout << "Support ticket server\n";
+        std::cout << "Address: 127.0.0.1:12347\n";
+        std::cout << "File: tickets.txt\n";
 
         int counter = 0;
+
         while (true)
         {
-            net::TcpSocket client = server.accept();
+            std::cout << "\nWaiting for ticket...\n";
 
-            // читаем, пока клиент не закроет соединение
-            std::string data;
-            while (true)
-            {
-                std::string chunk = client.receive();
-                if (chunk.empty())
-                    break;
-                data += chunk;
-            }
+            net::TcpSocket client = server.accept();
 
             try
             {
-                Ticket ticket = Ticket::deserialize(data);   // десериализация
+                std::string data;
+
+                if (!net::receiveLine(client, data))
+                    continue;
+
+                Ticket ticket = Ticket::deserialize(data);
+
+                std::string text =
+                    "=== Ticket #" +
+                    std::to_string(counter + 1) +
+                    " ===\n" +
+                    ticket.toText() + "\n";
+
+                std::ofstream file(
+                    "tickets.txt", std::ios::app);
+
+                if (!file)
+                    throw std::runtime_error(
+                        "Cannot open tickets.txt");
+
+                file << text;
+                file.close();
+
+                if (!file)
+                    throw std::runtime_error(
+                        "Cannot save ticket");
+
                 ++counter;
 
-                std::string text = "=== Ticket #" + std::to_string(counter) + " ===\n" + ticket.toText() + "\n";
                 std::cout << text << std::flush;
 
-                std::ofstream file("tickets.txt", std::ios::app);   // дополнительно: вывод в файл
-                file << text;
+                net::sendLine(
+                    client,
+                    "OK: Ticket saved successfully");
             }
             catch (const std::exception& e)
             {
-                std::cerr << "Bad ticket received: " << e.what() << std::endl;
+                std::cerr << "Ticket error: "
+                          << e.what() << '\n';
+
+                try
+                {
+                    net::sendLine(
+                        client,
+                        "ERROR: " + std::string(e.what()));
+                }
+                catch (const std::exception&)
+                {
+                    std::cerr << "Client disconnected\n";
+                }
             }
         }
     }
     catch (const std::exception& e)
     {
-        std::cerr << "Error: " << e.what() << std::endl;
+        std::cerr << "Server error: "
+                  << e.what() << '\n';
+
         return 1;
     }
-    return 0;
 }
