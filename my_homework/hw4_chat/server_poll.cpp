@@ -1,3 +1,4 @@
+﻿#include <cstdint>
 // ДЗ №4, часть 3: тот же чат без потоков, на опросе (poll).
 // Закрытые дескрипторы сразу удаляются из массива.
 #include <iostream>
@@ -138,3 +139,4 @@ int main()
     for (auto& p : fds) closeSocket(p.fd);
     return 0;
 }
+
