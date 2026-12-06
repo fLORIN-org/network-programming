@@ -55,3 +55,14 @@ if(WIN32)
     target_link_libraries(hw0_server PRIVATE ws2_32)
     target_link_libraries(hw0_client PRIVATE ws2_32)
 endif()
+
+# HW5: UDP Tic-Tac-Toe
+add_executable(hw5_server hw5_udp_tic_tac_toe/server.cpp)
+add_executable(hw5_client hw5_udp_tic_tac_toe/client.cpp)
+
+target_link_libraries(hw5_client PRIVATE Threads::Threads)
+
+if(WIN32)
+    target_link_libraries(hw5_server PRIVATE ws2_32)
+    target_link_libraries(hw5_client PRIVATE ws2_32)
+endif()
