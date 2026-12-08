@@ -11,16 +11,16 @@
 // 0x0002 = WRQ (Write Request) - запрос на запись (передача файла на удаленный ресурс)
 // 0x0003 = DATA - отправляемые данные файла
 // 0x0004 = ACK (Acknowledged) - подтверждение получения данных
-// 0x0005 = ERROR - пакет данных, хранящий ошибочное сообщение
+// 0x0005 = TFTP_ERROR - пакет данных, хранящий ошибочное сообщение
 //
 // В зависимости от OC (operational code/opcode) формат данных в пакете меняется
 // 1) Для RRQ/WRQ:
 // +--------------+-----------------+----+-----------------+----+
 // | OC (2 б. BE) | PATH (C-string) | \0 | MODE (C-string) | \0 | ... 
 // +--------------+-----------------+----+-----------------+----+
-// 2) Для ERROR:
+// 2) Для TFTP_ERROR:
 // +--------------+------------------+----+
-// | OC (2 б. BE) | ERROR (C-string) | \0 |
+// | OC (2 б. BE) | TFTP_ERROR (C-string) | \0 |
 // +--------------+------------------+----+
 // 3) Для DATA:
 // +--------------+--------------+---------------------------+
@@ -50,7 +50,18 @@
 //    - ...
 // 2) Порт данных (порт TCP = 20)
 
+#include <iostream>
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
+using socket_t = SOCKET;
+using netsize_t = int;
+#define Startup() do { WSADATA wsa{}; if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1; } while (0)
+#define Cleanup() WSACleanup()
+inline void close(socket_t sock) { closesocket(sock); }
+#else
 #include <network_common.hpp>
+#endif
 #include <polling.hpp>
 
 #include <iostream>
@@ -73,7 +84,7 @@ enum : Type
     WRQ = 0x0002,
     DATA = 0x0003,
     ACK = 0x0004,
-    ERROR = 0x0005,
+    TFTP_ERROR = 0x0005,
 };
 
 } // namespace TftpCode
@@ -111,7 +122,7 @@ bool safeName(const std::string& name)
 void sendError(socket_t sock, const sockaddr_in& client, uint16_t code, const char* message)
 {
     TftpPacket reply{};
-    reply.opcode = htons(TftpCode::ERROR);
+    reply.opcode = htons(TftpCode::TFTP_ERROR);
     reply.block.pnum = htons(code);
     const auto len = std::strlen(message) + 1;
     std::memcpy(reply.block.filedata, message, len);
@@ -177,7 +188,7 @@ void receiveFile(socket_t sock, const sockaddr_in& client, const std::string& na
         }
         TftpPacket data{};
         std::memcpy(&data, buffer, static_cast<size_t>(count));
-        if (ntohs(data.opcode) == TftpCode::ERROR) break;
+        if (ntohs(data.opcode) == TftpCode::TFTP_ERROR) break;
         if (ntohs(data.opcode) != TftpCode::DATA ||
             ntohs(data.block.pnum) != static_cast<uint16_t>(last + 1))
         {
@@ -263,7 +274,7 @@ int main()
 
         // Принимаем данные с клиента с помощью recv
         // В Unix для тех же целей можно использовать read()
-        ssize_t bytes = recvfrom(sock, reinterpret_cast<char*>(&packet), static_cast<netsize_t>(sizeof(packet)), 0,
+        int bytes = recvfrom(sock, reinterpret_cast<char*>(&packet), static_cast<netsize_t>(sizeof(packet)), 0,
                                  reinterpret_cast<sockaddr*>(&clientAddress), &clientLength);
         if (bytes < 0) break;
         if (bytes < 2) continue;
@@ -326,7 +337,7 @@ int main()
                     size_t plen = sizeof(packet.opcode) + sizeof(packet.block.pnum) + file.gcount();
                     bytes = sendto(sock, reinterpret_cast<const char*>(&packet), static_cast<netsize_t>(plen), 0,
                                    reinterpret_cast<sockaddr*>(&clientAddress), sizeof(clientAddress));
-                    if (bytes < static_cast<ssize_t>(plen))
+                    if (bytes < static_cast<int>(plen))
                     {
                         if (bytes == -1)
                         {
