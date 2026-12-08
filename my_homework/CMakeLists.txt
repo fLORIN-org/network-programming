@@ -66,3 +66,6 @@ if(WIN32)
     target_link_libraries(hw5_server PRIVATE ws2_32)
     target_link_libraries(hw5_client PRIVATE ws2_32)
 endif()
+
+# HW6: TFTP server (RRQ / WRQ)
+add_subdirectory(hw6_tftp)

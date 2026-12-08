@@ -25,6 +25,7 @@
 | 3 | Система заявок в техподдержку | [hw3_tickets](my_homework/hw3_tickets) |
 | 4 | Многопользовательский чат | [hw4_chat](my_homework/hw4_chat) |
 | 5 | UDP-игра «Крестики-нолики» | [hw5_udp_tic_tac_toe](my_homework/hw5_udp_tic_tac_toe) |
+| 6 | TFTP: запись файлов (WRQ) | [hw6_tftp](my_homework/hw6_tftp) |
 
 ## Структура проекта
 
@@ -40,6 +41,7 @@ network-programming/
     ├── hw3_tickets/
     ├── hw4_chat/
     ├── hw5_udp_tic_tac_toe/
+    ├── hw6_tftp/
     ├── include/net/
     └── src/
 ```
@@ -71,6 +73,7 @@ cmake --build build-homework -j 4
 | 4 | hw4_server_threads.exe | hw4_client.exe | 12348 |
 | 4 | hw4_server_poll.exe | hw4_client.exe | 12349 |
 | 5 | hw5_server.exe | hw5_client.exe | 12350 |
+| 6 | hw6_server.exe | TFTP / Python | 6969 |
 
 Задания №0 и №1 используют одинаковый порт, поэтому их серверы следует запускать по отдельности.
 
